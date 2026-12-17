@@ -61,21 +61,28 @@ def _is_glm_5_2(model: str | None) -> bool:
         return False
     return any(
         token in m
-        for token in ("glm-5.2", "glm-5-2", "glm-5p2", "glm-5.3", "glm-5-3", "glm-5p3")
+        for token in (
+            "glm-5.2", "glm-5-2", "glm-5p2",
+            "glm-5.3", "glm-5-3", "glm-5p3",
+            "glm-5.4", "glm-5-4", "glm-5p4",
+        )
     )
 
 
 def _is_glm_5_3(model: str | None) -> bool:
-    """Detect GLM-5.3 specifically — it has a wider effort vocabulary.
+    """Detect GLM-5.3/5.4 specifically — they have a wider effort vocabulary.
 
-    5.2 accepts only ``high``/``max``; 5.3 accepts a graded
+    5.2 accepts only ``high``/``max``; 5.3/5.4 accept a graded
     ``low``/``medium``/``high``/``max`` scale (verified live, issue #91789),
     so effort mapping must pick the vocabulary per model.
     """
     m = (model or "").strip().lower()
     if not m:
         return False
-    return any(token in m for token in ("glm-5.3", "glm-5-3", "glm-5p3"))
+    return any(
+        token in m
+        for token in ("glm-5.3", "glm-5-3", "glm-5p3", "glm-5.4", "glm-5-4", "glm-5p4")
+    )
 
 
 def _glm_5_2_reasoning_effort(

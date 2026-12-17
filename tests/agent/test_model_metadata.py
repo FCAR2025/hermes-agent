@@ -1051,6 +1051,17 @@ class TestGetModelContextLength:
         )
         assert result == 202752  # "glm" entry in DEFAULT_CONTEXT_LENGTHS
 
+    def test_glm_5_4_and_5_3_resolve_to_1m_context(self):
+        from unittest.mock import patch as mock_patch
+
+        assert DEFAULT_CONTEXT_LENGTHS["glm-5.4"] == 1_048_576
+        assert DEFAULT_CONTEXT_LENGTHS["glm-5.3"] == 1_048_576
+        with mock_patch("agent.model_metadata.fetch_model_metadata", return_value={}), \
+             mock_patch("agent.model_metadata.fetch_endpoint_model_metadata", return_value={}), \
+             mock_patch("agent.model_metadata.get_cached_context_length", return_value=None):
+            for model in ("glm-5.4", "z-ai/glm-5.4", "glm-5.3", "z-ai/glm-5.3"):
+                assert get_model_context_length(model, provider="zai") == 1_048_576
+
 
 
 
