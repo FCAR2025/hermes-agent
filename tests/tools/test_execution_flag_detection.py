@@ -37,7 +37,11 @@ def test_real_read_tool_binaries_confirm_option_ownership(
     [
         ("rg", ["--pre", "-payload-marker", "needle", "{input}"], None, False),
         ("rg", ["--hostname-bin=-payload-marker", "needle", "{input}"], None, False),
-        ("sort", ["--buffer-size=1K", "--compress-program", "-payload-marker"], "{bulk}", False),
+        # Use '=' attachment here because Ubuntu 26.04's default uutils `sort`
+        # (Rust clap without allow_hyphen_values on --compress-program) rejects
+        # space-separated '-payload-marker' as a flag while executing
+        # '--compress-program=-payload-marker' on both GNU and uutils `sort`.
+        ("sort", ["--buffer-size=1K", "--compress-program=-payload-marker"], "{bulk}", False),
         ("ag", ["--pager=-payload-marker", "needle", "{input}"], None, True),
         ("man", ["--pager", "-payload-marker", "ls"], None, True),
         ("man", ["-P", "-payload-marker", "ls"], None, True),
@@ -74,6 +78,35 @@ def test_real_binaries_execute_leading_dash_program_payload(
 
     subprocess.run(argv, input=input_text, text=True, capture_output=True, env=env, timeout=20)
 
+    assert marker.read_text() == "executed"
+
+
+def test_gnu_sort_executes_space_separated_leading_dash_compress_program(tmp_path):
+    """GNU coreutils `sort` also executes space-separated `--compress-program -prog`."""
+    if shutil.which("sort") is None:
+        pytest.skip("sort is not installed")
+    version = subprocess.run(["sort", "--version"], text=True, capture_output=True, timeout=10)
+    if "GNU coreutils" not in (version.stdout or ""):
+        pytest.skip("space-separated leading-dash --compress-program is GNU sort specific")
+
+    marker = tmp_path / "executed"
+    payload = tmp_path / "-payload-marker"
+    payload.write_text("#!/bin/sh\nprintf executed > \"$MARKER\"\ncat\n")
+    payload.chmod(0o755)
+    input_text = "\n".join(str(number) for number in range(10_000, 0, -1)) + "\n"
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "MARKER": str(marker),
+    }
+    subprocess.run(
+        ["sort", "--buffer-size=1K", "--compress-program", "-payload-marker"],
+        input=input_text,
+        text=True,
+        capture_output=True,
+        env=env,
+        timeout=20,
+    )
     assert marker.read_text() == "executed"
 
 
