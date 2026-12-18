@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated_at": "2026-09-08T03:04:19Z",
+  "updated_at": "2026-12-17T22:02:31Z",
   "metadata": {
     "source": "hermes-agent repo",
     "docs": "https://hermes-agent.nousresearch.com/docs/reference/model-catalog"
@@ -118,6 +118,10 @@
         },
         {
           "id": "minimax/minimax-m3",
+          "description": ""
+        },
+        {
+          "id": "z-ai/glm-5.4",
           "description": ""
         },
         {
