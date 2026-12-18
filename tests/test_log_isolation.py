@@ -76,6 +76,17 @@ class TestLogIsolation:
             "conftest loaded; import-time setup_logging() writes to their agent.log"
         )
 
+    def test_lazy_installs_are_disabled_before_imports(self):
+        """Collection-time imports must not be able to pip/uv install into .venv."""
+        from tests.conftest import (
+            HERMES_DISABLE_LAZY_INSTALLS_AT_CONFTEST_IMPORT as disabled,
+        )
+
+        assert disabled == "1", (
+            "conftest must set HERMES_DISABLE_LAZY_INSTALLS=1 at import time so "
+            "module-level lazy-install paths cannot mutate the executing venv"
+        )
+
     def test_importing_the_cli_does_not_target_the_real_logs(self):
         pytest.importorskip("hermes_cli.main")
 

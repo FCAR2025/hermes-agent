@@ -437,6 +437,7 @@ _LABEL_OVERRIDES: Dict[str, str] = {
     "bedrock": "AWS Bedrock",
     "vertex": "Google Vertex AI",
     "ollama-cloud": "Ollama Cloud",
+    "xai": "xAI",
     "xai-oauth": "xAI Grok OAuth (SuperGrok / Premium+)",
     "opencode-free": "OpenCode Free",
 }
@@ -464,12 +465,32 @@ def normalize_provider(name: str) -> str:
     return ALIASES.get(key, key)
 
 
+def _get_concrete_plugin_profile(canonical: str):
+    """Return a plugin-registered ProviderProfile with a concrete base_url.
+
+    Placeholder profiles like ``custom`` (aliases: ollama/local/vllm) ship with
+    an empty base_url and are completed by config.yaml ``custom_providers`` —
+    skipping them avoids preempting ``resolve_provider_full``'s custom-provider
+    step and collapsing keyed IDs (``custom:local-...``) back to bare ``custom``.
+    """
+    try:
+        from providers import get_provider_profile as _profile
+
+        prof = _profile(canonical)
+        if prof is not None and (prof.base_url or "").strip():
+            return prof
+    except Exception:
+        pass
+    return None
+
+
 def get_provider(name: str, *, allow_network: bool = True) -> Optional[ProviderDef]:
     """Look up a built-in provider by id or alias.
 
     Resolution order:
-      1. Hermes overlays (for providers not in models.dev: nous, openai-codex, etc.)
-      2. models.dev catalog + Hermes overlay
+      1. models.dev catalog + Hermes overlay + concrete plugin profile
+      2. Hermes overlays (for providers not in models.dev: nous, openai-codex, etc.)
+      3. Plugin-registered provider profiles (plugins/model-providers/<name>/)
 
     User-defined providers from config.yaml (``providers:`` / ``custom_providers:``)
     are resolved by :func:`resolve_provider_full`, which layers ``resolve_user_provider``
@@ -494,20 +515,47 @@ def get_provider(name: str, *, allow_network: bool = True) -> Optional[ProviderD
         mdev_info = None
 
     overlay = HERMES_OVERLAYS.get(canonical)
+    plugin_profile = _get_concrete_plugin_profile(canonical)
 
     if mdev_info is not None:
-        # Merge models.dev + overlay
-        transport = overlay.transport if overlay else "openai_chat"
-        is_agg = overlay.is_aggregator if overlay else False
-        auth = overlay.auth_type if overlay else "api_key"
-        base_url_env = overlay.base_url_env_var if overlay else ""
-        base_url_override = overlay.base_url_override if overlay else ""
+        # Merge models.dev + overlay + plugin profile so a newly added
+        # models.dev entry cannot clobber a bundled/user plugin's env vars,
+        # transport, or auth type (e.g. models.dev's CMD_API_KEY shadowing
+        # commandcode's COMMANDCODE_API_KEY).
+        _api_mode_to_transport = {v: k for k, v in TRANSPORT_TO_API_MODE.items()}
+        if overlay is not None:
+            transport = overlay.transport
+            is_agg = overlay.is_aggregator
+            auth = overlay.auth_type
+            base_url_env = overlay.base_url_env_var
+            base_url_override = overlay.base_url_override
+        else:
+            transport = (
+                _api_mode_to_transport.get(plugin_profile.api_mode, "openai_chat")
+                if plugin_profile is not None
+                else "openai_chat"
+            )
+            is_agg = False
+            auth = (
+                (plugin_profile.auth_type or "api_key")
+                if plugin_profile is not None
+                else "api_key"
+            )
+            base_url_env = ""
+            base_url_override = ""
 
-        # Combine env vars: models.dev env + hermes extra
+        # Combine env vars: models.dev env + hermes extra + plugin profile creds
         env_vars = list(mdev_info.env)
         if overlay and overlay.extra_env_vars:
             for ev in overlay.extra_env_vars:
                 if ev not in env_vars:
+                    env_vars.append(ev)
+        if plugin_profile and plugin_profile.env_vars:
+            for ev in plugin_profile.env_vars:
+                if ev.endswith("_BASE_URL"):
+                    if not base_url_env:
+                        base_url_env = ev
+                elif ev not in env_vars:
                     env_vars.append(ev)
 
         return ProviderDef(
@@ -515,7 +563,9 @@ def get_provider(name: str, *, allow_network: bool = True) -> Optional[ProviderD
             name=mdev_info.name,
             transport=transport,
             api_key_env_vars=tuple(env_vars),
-            base_url=base_url_override or mdev_info.api,
+            base_url=base_url_override or mdev_info.api or (
+                plugin_profile.base_url if plugin_profile is not None else ""
+            ),
             base_url_env_var=base_url_env,
             is_aggregator=is_agg,
             auth_type=auth,
@@ -543,30 +593,18 @@ def get_provider(name: str, *, allow_network: bool = True) -> Optional[ProviderD
     # without this fallback they resolve as "Unknown provider" in /model,
     # --provider, and the model-switch path even though the picker lists them
     # (CANONICAL_PROVIDERS auto-extends from the same plugin registry).
-    try:
-        from providers import get_provider_profile as _profile
-
-        _prof = _profile(canonical)
-        # Only profiles with a concrete endpoint resolve here. Placeholder
-        # profiles like ``custom`` (aliases: ollama/local/vllm) ship with an
-        # empty base_url and are completed by config.yaml custom_providers —
-        # resolving them here would preempt resolve_provider_full's
-        # custom-provider step and collapse keyed IDs
-        # (``custom:local-...``) back to a bare, endpoint-less ``custom``.
-        if _prof is not None and (_prof.base_url or "").strip():
-            _api_mode_to_transport = {v: k for k, v in TRANSPORT_TO_API_MODE.items()}
-            _transport = _api_mode_to_transport.get(_prof.api_mode, "openai_chat")
-            return ProviderDef(
-                id=canonical,
-                name=_prof.display_name or _prof.name or canonical,
-                transport=_transport,
-                api_key_env_vars=tuple(_prof.env_vars or ()),
-                base_url=_prof.base_url or "",
-                auth_type=_prof.auth_type or "api_key",
-                source="plugin-profile",
-            )
-    except Exception:
-        pass
+    if plugin_profile is not None:
+        _api_mode_to_transport = {v: k for k, v in TRANSPORT_TO_API_MODE.items()}
+        _transport = _api_mode_to_transport.get(plugin_profile.api_mode, "openai_chat")
+        return ProviderDef(
+            id=canonical,
+            name=plugin_profile.display_name or plugin_profile.name or canonical,
+            transport=_transport,
+            api_key_env_vars=tuple(plugin_profile.env_vars or ()),
+            base_url=plugin_profile.base_url or "",
+            auth_type=plugin_profile.auth_type or "api_key",
+            source="plugin-profile",
+        )
 
     return None
 

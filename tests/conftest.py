@@ -105,6 +105,18 @@ if _hermes_home_points_at_production(os.environ.get("HERMES_HOME", "")):
 # env instead of stripping markers.
 os.environ["HERMES_TEST_ISOLATION"] = os.environ.get("HERMES_HOME", "") or "1"
 
+# Seal the executing venv against mid-collection lazy pip/uv installs BEFORE
+# any test module is imported. The per-test `_hermetic_environment` fixture
+# below also sets HERMES_DISABLE_LAZY_INSTALLS=1, but fixtures run AFTER
+# pytest collection imports test modules — a module-level lazy-install call
+# during import (e.g. an unmocked check_*_requirements()) would otherwise
+# run a live `uv pip install` against CI's `.venv`, drifting locked packages
+# like opentelemetry-api and breaking unrelated tests later in the same run.
+os.environ.setdefault("HERMES_DISABLE_LAZY_INSTALLS", "1")
+HERMES_DISABLE_LAZY_INSTALLS_AT_CONFTEST_IMPORT = os.environ.get(
+    "HERMES_DISABLE_LAZY_INSTALLS", ""
+)
+
 #: HERMES_HOME as it stood when conftest was imported - i.e. before any test
 #: module could import code that configures logging. Recorded so the guard in
 #: tests/test_log_isolation.py can assert the sandbox existed AT THAT MOMENT.

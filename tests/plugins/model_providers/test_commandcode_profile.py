@@ -276,6 +276,33 @@ class TestCommandCodeFetchModelsPickerContract:
         assert anth is not None and anth.id == "commandcode-anthropic"
         assert anth.transport == "anthropic_messages"
 
+    def test_resolve_provider_full_preserves_plugin_env_when_models_dev_shadows(
+        self, monkeypatch
+    ):
+        """A models.dev entry with a different env var must not clobber the plugin."""
+        from agent.models_dev import ProviderInfo
+        from hermes_cli.providers import resolve_provider_full
+
+        monkeypatch.setattr(
+            "agent.models_dev.get_provider_info",
+            lambda pid, **_kw: (
+                ProviderInfo(
+                    id="commandcode",
+                    name="CommandCode",
+                    env=("CMD_API_KEY",),
+                    api="https://api.commandcode.ai/provider/v1",
+                )
+                if pid == "commandcode"
+                else None
+            ),
+        )
+        chat = resolve_provider_full("commandcode", {}, [])
+        assert chat is not None and chat.id == "commandcode"
+        assert chat.transport == "openai_chat"
+        assert "COMMANDCODE_API_KEY" in chat.api_key_env_vars
+        assert "CMD_API_KEY" in chat.api_key_env_vars
+        assert chat.base_url_env_var == "COMMANDCODE_BASE_URL"
+
 
 # ── base_url endpoint override ───────────────────────────────────────────────
 
